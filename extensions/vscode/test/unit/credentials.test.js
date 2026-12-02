@@ -8,6 +8,7 @@ const {
   mkdir,
   readFile,
   readdir,
+  rm,
   symlink,
   unlink,
   utimes,
@@ -103,8 +104,9 @@ function activationResponse(record) {
   };
 }
 
-async function fixture() {
+async function fixture(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'lomo-credentials-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
   const identity = `file://${root}/named-profile/globalStorage/lomo.kodesec`;
   return { root, identity, store: new ProfileCredentialStore(root, identity) };
 }
@@ -139,8 +141,8 @@ function canonicalPending(record) {
   });
 }
 
-test('Windows credential consumer protects only newly created empty paths and rechecks existing ACL before read', async () => {
-  const { root, identity } = await fixture();
+test('Windows credential consumer protects only newly created empty paths and rechecks existing ACL before read', async (t) => {
+  const { root, identity } = await fixture(t);
   const modulePath = require.resolve('../../dist/credentials.js');
   const priorModule = require.cache[modulePath];
   const priorLoad = Module._load;
@@ -186,8 +188,8 @@ test('Windows credential consumer protects only newly created empty paths and re
   }
 });
 
-test('owner-approved IDE enrollment persists a canonical authority before activation and survives recreation', async () => {
-  const { root, identity, store } = await fixture();
+test('owner-approved IDE enrollment persists a canonical authority before activation and survives recreation', async (t) => {
+  const { root, identity, store } = await fixture(t);
   const candidate = authority(store, 1);
   const active = activeAuthority(store, 1);
   const calls = [];
@@ -223,8 +225,8 @@ test('owner-approved IDE enrollment persists a canonical authority before activa
   assert.equal(new Headers(calls.at(-1).init.headers).get('Authorization'), `Bearer ${candidate.capability}`);
 });
 
-test('a lost activation response leaves a recoverable candidate that a fresh client promotes', async () => {
-  const { root, identity, store } = await fixture();
+test('a lost activation response leaves a recoverable candidate that a fresh client promotes', async (t) => {
+  const { root, identity, store } = await fixture(t);
   const candidate = authority(store, 1);
   const active = activeAuthority(store, 1);
   let activationAttempts = 0;
@@ -261,8 +263,8 @@ test('a lost activation response leaves a recoverable candidate that a fresh cli
   assert.equal(await recreatedStore.readPending(ENDPOINT), undefined);
 });
 
-test('fresh recoverers converge through one durable activation and exact active reuse', async () => {
-  const { root, identity, store } = await fixture();
+test('fresh recoverers converge through one durable activation and exact active reuse', async (t) => {
+  const { root, identity, store } = await fixture(t);
   const candidate = authority(store, 1);
   const active = activeAuthority(store, 1);
   await store.writePending(ENDPOINT, candidate);
@@ -291,8 +293,8 @@ test('fresh recoverers converge through one durable activation and exact active 
   assert.equal(await firstStore.readPending(ENDPOINT), undefined);
 });
 
-test('a late 401 marks only its exact generation and cannot clobber a successor authority', async () => {
-  const { root, identity, store } = await fixture();
+test('a late 401 marks only its exact generation and cannot clobber a successor authority', async (t) => {
+  const { root, identity, store } = await fixture(t);
   const firstPending = authority(store, 1, 'A');
   const first = activeAuthority(store, 1, 'A');
   const successorPending = authority(store, 2, 'B');
@@ -320,8 +322,8 @@ test('a late 401 marks only its exact generation and cannot clobber a successor 
   assert.equal(await successorStore.isRejected(ENDPOINT, successor), false);
 });
 
-test('cross-process mutation lock prevents a held writer from being followed by a stale downgrade', async () => {
-  const { root, identity, store } = await fixture();
+test('cross-process mutation lock prevents a held writer from being followed by a stale downgrade', async (t) => {
+  const { root, identity, store } = await fixture(t);
   const firstPending = authority(store, 1, 'A');
   const firstActive = activeAuthority(store, 1, 'A');
   await store.writePending(ENDPOINT, firstPending);
@@ -349,8 +351,8 @@ test('cross-process mutation lock prevents a held writer from being followed by 
   assert.deepEqual(await staleStore.readAuthority(ENDPOINT), winnerActive);
 });
 
-test('active authority generations refuse lower and same-different replacement while exact same and higher converge', async () => {
-  const { root, store } = await fixture();
+test('active authority generations refuse lower and same-different replacement while exact same and higher converge', async (t) => {
+  const { root, store } = await fixture(t);
   const retainedPending = authority(store, 2, 'A');
   const retainedActive = activeAuthority(store, 2, 'A');
   await store.writePending(ENDPOINT, retainedPending);
@@ -386,8 +388,8 @@ test('active authority generations refuse lower and same-different replacement w
   assert.deepEqual(await store.readAuthority(ENDPOINT), successorActive);
 });
 
-test('explicit reset removes only an exact rejected authority and refuses active or pending state', async () => {
-  const { store } = await fixture();
+test('explicit reset removes only an exact rejected authority and refuses active or pending state', async (t) => {
+  const { store } = await fixture(t);
   const pending = authority(store, 1, 'A');
   const active = activeAuthority(store, 1, 'A');
   await store.writePending(ENDPOINT, pending);
@@ -416,8 +418,8 @@ test('explicit reset removes only an exact rejected authority and refuses active
   assert.equal(await store.isRejected(ENDPOINT, active), false);
 });
 
-test('explicit repair refuses a current mutation lock and replaces only an exact abandoned lock', { skip: process.platform === 'win32' }, async () => {
-  const { root, store } = await fixture();
+test('explicit repair refuses a current mutation lock and replaces only an exact abandoned lock', { skip: process.platform === 'win32' }, async (t) => {
+  const { root, store } = await fixture(t);
   const pending = authority(store, 1);
   await store.writePending(ENDPOINT, pending);
   const namespace = namespacePath(root);
@@ -440,8 +442,8 @@ test('explicit repair refuses a current mutation lock and replaces only an exact
   assert.deepEqual(await store.readPending(ENDPOINT), pending);
 });
 
-test('pair cancellation is confirmed when the local pending write fails', async () => {
-  const { store } = await fixture();
+test('pair cancellation is confirmed when the local pending write fails', async (t) => {
+  const { store } = await fixture(t);
   const candidate = authority(store, 1);
   const failingStore = {
     ...store,
@@ -472,8 +474,8 @@ test('pair cancellation is confirmed when the local pending write fails', async 
   assert.deepEqual(calls.map(({ pathname }) => pathname), ['/v1/auth/ide/enrollments', '/v1/auth/ide/pending']);
 });
 
-test('a rejected authority starts a clean enrollment generation', async () => {
-  const { store } = await fixture();
+test('a rejected authority starts a clean enrollment generation', async (t) => {
+  const { store } = await fixture(t);
   const firstPending = authority(store, 1, 'A');
   const first = activeAuthority(store, 1, 'A');
   const second = authority(store, 2, 'B');
@@ -498,22 +500,22 @@ test('a rejected authority starts a clean enrollment generation', async () => {
 });
 
 test('authority files fail closed on malformed, permissive, symlink, and hardlink storage', { skip: process.platform === 'win32' }, async (t) => {
-  await t.test('malformed canonical bytes', async () => {
-    const { root, store } = await fixture();
+  await t.test('malformed canonical bytes', async (t) => {
+    const { root, store } = await fixture(t);
     const candidate = authority(store, 1);
     await store.writePending(ENDPOINT, candidate);
     await writeFile(path.join(namespacePath(root), PROFILE_PENDING_AUTHORITY_FILE_NAME), '{"v":1}\n', { mode: 0o600 });
     await assert.rejects(store.readPending(ENDPOINT), ProfileCredentialStoreError);
   });
-  await t.test('permissive file mode', async () => {
-    const { root, store } = await fixture();
+  await t.test('permissive file mode', async (t) => {
+    const { root, store } = await fixture(t);
     const candidate = authority(store, 1);
     await store.writePending(ENDPOINT, candidate);
     await chmod(path.join(namespacePath(root), PROFILE_PENDING_AUTHORITY_FILE_NAME), 0o644);
     await assert.rejects(store.readPending(ENDPOINT), (error) => error.code === 'profile_credential_store_insecure');
   });
-  await t.test('symbolic link', async () => {
-    const { root, store } = await fixture();
+  await t.test('symbolic link', async (t) => {
+    const { root, store } = await fixture(t);
     const namespace = namespacePath(root);
     await mkdir(namespace, { recursive: true, mode: 0o700 });
     const outside = path.join(root, 'outside.json');
@@ -521,8 +523,8 @@ test('authority files fail closed on malformed, permissive, symlink, and hardlin
     await symlink(outside, path.join(namespace, PROFILE_AUTHORITY_FILE_NAME));
     await assert.rejects(store.readAuthority(ENDPOINT), (error) => error.code === 'profile_credential_store_insecure');
   });
-  await t.test('hard link', async () => {
-    const { root, store } = await fixture();
+  await t.test('hard link', async (t) => {
+    const { root, store } = await fixture(t);
     const candidate = authority(store, 1);
     await store.writePending(ENDPOINT, candidate);
     const pendingPath = path.join(namespacePath(root), PROFILE_PENDING_AUTHORITY_FILE_NAME);
@@ -533,8 +535,8 @@ test('authority files fail closed on malformed, permissive, symlink, and hardlin
 });
 
 test('explicit repair removes only corrupt allowlisted regular records and preserves valid siblings', { skip: process.platform === 'win32' }, async (t) => {
-  await t.test('corrupt active authority is removed while a valid pending candidate remains', async () => {
-    const { root, store } = await fixture();
+  await t.test('corrupt active authority is removed while a valid pending candidate remains', async (t) => {
+    const { root, store } = await fixture(t);
     const firstPending = authority(store, 1, 'A');
     const firstActive = activeAuthority(store, 1, 'A');
     const successorPending = authority(store, 2, 'B');
@@ -552,8 +554,8 @@ test('explicit repair removes only corrupt allowlisted regular records and prese
     assert.deepEqual(await store.readPending(ENDPOINT), successorPending);
   });
 
-  await t.test('corrupt rejection marker is removed while active authority remains', async () => {
-    const { root, store } = await fixture();
+  await t.test('corrupt rejection marker is removed while active authority remains', async (t) => {
+    const { root, store } = await fixture(t);
     const pending = authority(store, 1);
     const active = activeAuthority(store, 1);
     await store.writePending(ENDPOINT, pending);
@@ -572,8 +574,8 @@ test('explicit repair removes only corrupt allowlisted regular records and prese
     assert.equal((await readdir(namespace)).includes(marker), false);
   });
 
-  await t.test('unsafe later sibling refuses the whole repair plan before removing a corrupt candidate', async () => {
-    const { root, store } = await fixture();
+  await t.test('unsafe later sibling refuses the whole repair plan before removing a corrupt candidate', async (t) => {
+    const { root, store } = await fixture(t);
     const pending = authority(store, 1);
     const active = activeAuthority(store, 1);
     await store.writePending(ENDPOINT, pending);
@@ -592,8 +594,8 @@ test('explicit repair removes only corrupt allowlisted regular records and prese
     assert.equal(await readFile(activePath, 'utf8'), corruptBytes);
   });
 
-  await t.test('recent temporary is retained and the exact abandoned temporary is removable', async () => {
-    const { root, store } = await fixture();
+  await t.test('recent temporary is retained and the exact abandoned temporary is removable', async (t) => {
+    const { root, store } = await fixture(t);
     const pending = authority(store, 1);
     await store.writePending(ENDPOINT, pending);
     const namespace = namespacePath(root);
@@ -617,8 +619,8 @@ test('explicit repair removes only corrupt allowlisted regular records and prese
 });
 
 test('explicit repair refuses links, non-regular entries, and insecure modes without deleting them', { skip: process.platform === 'win32' }, async (t) => {
-  await t.test('symbolic link', async () => {
-    const { root, store } = await fixture();
+  await t.test('symbolic link', async (t) => {
+    const { root, store } = await fixture(t);
     const namespace = namespacePath(root);
     await mkdir(namespace, { recursive: true, mode: 0o700 });
     const outside = path.join(root, 'outside-corrupt.json');
@@ -634,8 +636,8 @@ test('explicit repair refuses links, non-regular entries, and insecure modes wit
     assert.equal((await lstat(authorityPath)).isSymbolicLink(), true);
   });
 
-  await t.test('hard link', async () => {
-    const { root, store } = await fixture();
+  await t.test('hard link', async (t) => {
+    const { root, store } = await fixture(t);
     const pending = authority(store, 1);
     await store.writePending(ENDPOINT, pending);
     const pendingPath = path.join(namespacePath(root), PROFILE_PENDING_AUTHORITY_FILE_NAME);
@@ -650,8 +652,8 @@ test('explicit repair refuses links, non-regular entries, and insecure modes wit
     assert.equal((await lstat(secondLink)).nlink, 2);
   });
 
-  await t.test('directory at an allowlisted record name', async () => {
-    const { root, store } = await fixture();
+  await t.test('directory at an allowlisted record name', async (t) => {
+    const { root, store } = await fixture(t);
     const pending = authority(store, 1);
     await store.writePending(ENDPOINT, pending);
     const authorityPath = path.join(namespacePath(root), PROFILE_AUTHORITY_FILE_NAME);
@@ -664,8 +666,8 @@ test('explicit repair refuses links, non-regular entries, and insecure modes wit
     assert.equal((await lstat(authorityPath)).isDirectory(), true);
   });
 
-  await t.test('permissive record', async () => {
-    const { root, store } = await fixture();
+  await t.test('permissive record', async (t) => {
+    const { root, store } = await fixture(t);
     const pending = authority(store, 1);
     await store.writePending(ENDPOINT, pending);
     const pendingPath = path.join(namespacePath(root), PROFILE_PENDING_AUTHORITY_FILE_NAME);
@@ -679,8 +681,8 @@ test('explicit repair refuses links, non-regular entries, and insecure modes wit
   });
 });
 
-test('authority parsing is bounded, fatal UTF-8, and endpoint-namespaced', async () => {
-  const { root, identity, store } = await fixture();
+test('authority parsing is bounded, fatal UTF-8, and endpoint-namespaced', async (t) => {
+  const { root, identity, store } = await fixture(t);
   const candidate = authority(store, 1);
   await store.writePending(ENDPOINT, candidate);
   const raw = await readFile(path.join(namespacePath(root), PROFILE_PENDING_AUTHORITY_FILE_NAME), 'utf8');
@@ -690,9 +692,9 @@ test('authority parsing is bounded, fatal UTF-8, and endpoint-namespaced', async
   assert.equal(await other.readAuthority('http://127.0.0.1:8081'), undefined);
 });
 
-test('terminal enrollment reasons survive offline store and client recreation', async () => {
+test('terminal enrollment reasons survive offline store and client recreation', async (t) => {
   for (const reason of ['rejected', 'expired', 'unavailable']) {
-    const { root, identity, store } = await fixture();
+    const { root, identity, store } = await fixture(t);
     const pending = { ...authority(store, 1), activation_expires_at: '2020-01-01T00:10:00Z' };
     await store.writePending(ENDPOINT, pending);
     await store.markRejected(ENDPOINT, pending, reason);
@@ -711,8 +713,8 @@ test('terminal enrollment reasons survive offline store and client recreation', 
   }
 });
 
-test('legacy rejection remains a neutral denial and malformed terminal markers fail closed', async () => {
-  const { root, identity, store } = await fixture();
+test('legacy rejection remains a neutral denial and malformed terminal markers fail closed', async (t) => {
+  const { root, identity, store } = await fixture(t);
   const pending = authority(store, 1);
   await store.writePending(ENDPOINT, pending);
   await store.markRejected(ENDPOINT, pending, 'expired');
