@@ -457,7 +457,7 @@
     "@types/node": "26.1.0",
     "@types/vscode": "1.95.0",
     "@vscode/test-electron": "2.5.2",
-    "@vscode/vsce": "3.9.2",
+    "@vscode/vsce": "4.1.1",
     "esbuild-wasm": "0.25.9",
     "playwright-core": "1.61.1",
     "typescript": "6.0.3",
